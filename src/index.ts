@@ -5,8 +5,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { FlomoClient } from "./flomo.js";
+import { FlomoClient } from "./flomo.js"; // 注意 NodeNext 模式下必须带 .js
 
+// 解析命令行参数 (类似 C++ 的 argc, argv)
 function parseArgs() {
   const args: Record<string, string> = {};
   process.argv.slice(2).forEach((arg: string) => {
@@ -23,10 +24,10 @@ const apiUrl = args.flomo_api_url || process.env.FLOMO_API_URL || "";
 
 const server = new Server(
   { name: "flomo-mcp", version: "0.1.0" },
-  { capabilities: { tools: {} } }
+  { capabilities: { tools: {} } } // 声明 Server 具备“工具”能力
 );
 
-// 💡 Zod Schemas 定义
+// 💡 Zod Schemas 定义：这是参数的“单一事实来源”
 const WriteNoteSchema = z.object({ content: z.string().describe("Text content (Markdown)") });
 const SearchNoteSchema = z.object({ keyword: z.string().describe("Keyword to search") });
 const ReadNoteSchema = z.object({ id: z.number().describe("Note ID to read") });
@@ -36,6 +37,7 @@ const DeleteNoteSchema = z.object({ id: z.number().describe("Note ID to delete")
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [
+      // zodToJsonSchema 自动把 Zod 规则翻译成大模型能看懂的 JSON Schema
       { name: "write_note", description: "Write note to flomo", inputSchema: zodToJsonSchema(WriteNoteSchema) },
       { name: "search_note", description: "Search notes by keyword", inputSchema: zodToJsonSchema(SearchNoteSchema) },
       { name: "read_note", description: "Read a specific note by ID", inputSchema: zodToJsonSchema(ReadNoteSchema) },
@@ -44,7 +46,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   };
 });
 
-// 处理工具调用
+// 处理工具调用路由
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: toolArgs } = request.params;
 
@@ -54,6 +56,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     switch (name) {
       case "write_note": {
+        // safeParse：如果参数错误，不会让进程崩溃，而是返回一个错误对象
         const parsed = WriteNoteSchema.safeParse(toolArgs);
         if (!parsed.success) throw new Error(`参数校验失败: ${parsed.error.message}`);
         const result = await flomo.writeNote({ content: parsed.data.content });
@@ -81,12 +84,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         throw new Error(`Unknown tool: ${name}`);
     }
   } catch (error: any) {
+    // 💡 统一异常拦截：把错误包装成 isError: true 丢给大模型，大模型就能自我纠错重试
     return { content: [{ type: "text", text: `Execution failed: ${error.message}` }], isError: true };
   }
 });
 
 async function main() {
-  const transport = new StdioServerTransport();
+  const transport = new StdioServerTransport(); // 使用 Stdio 通信
   await server.connect(transport);
 }
 
